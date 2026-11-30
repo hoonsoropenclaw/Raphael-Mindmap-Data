@@ -1,5 +1,415 @@
 [
   {
+    "id": "art-20261130-082835-f2b7-slides",
+    "type": "slides",
+    "task": "把一份校園午餐食品安全查核的活動成果文字做成 8 頁以內的主管簡報：封面即決定句＋2 張 KPI 卡（分子分母直接印在卡上）、現況一（查核完成率 vs 整體不合格率，兩個分母不可互換）、現況二（四面向 Likert 發散堆疊長條圖）、問題（最弱查核項目＋據點別不合格率降冪長條圖）、方案甲乙比較（186,000 vs 94,000 元，差額 92,000）、請示事項（裁示對象／裁示時限／後續作業方式三要素）。交付 pptx＋PDF＋6 張逐頁 PNG＋2 份交付承諾檔（docx/pdf）＋REBUILD.md 重建說明書＋重建工具鏈 tar.gz＋43 支 audit_*.py 原始碼與結果檔；交付閘門規則 A–J 十條；本輪（11-30）收掉 11-29 自評與評審共同指出的 3 個 high 交付層缺陷：(1) rebuild_toolchain.tar.gz（30MB）納入 manifest.files[] 並取得 sha256 → 交付集合裡最大的那一檔不再沒有任何綠燈覆蓋；(2) RUNLOG 補『磁碟上共 43 支』第四欄並把 43 拆成 36（內容）＋4（交付鏈）＋2（交付集合）＋1（敘述）逐支列表；(3) verification_summary.json 補 delivery_set_checker_count／narrative_checker_count 兩個口徑讓四口徑加總 == on_disk_audit_count。★ 但本輪 evaluate 實測仍查出 3 個新的交付層缺陷（詳見 self-eval defects）：交付集合內的 manifest.json 簽的 tarball sha256 與實際檔不符、RUNLOG 2b 支數口徑對帳段仍是舊的『這一段是空的』警告、跨日重建 faketime 2026-12-01 EXIT=1。",
+    "domain": "admin-presentation",
+    "sop_version": "v1.22.0",
+    "predicted_score": 78.0,
+    "date": "2026-11-30",
+    "variant": "",
+    "tools": [],
+    "files": [
+      {
+        "name": "delivery",
+        "href": null,
+        "ext": ""
+      }
+    ],
+    "self": 79.4,
+    "self_defects": [
+      "交付給使用者的 manifest.json 簽的 rebuild_toolchain.tar.gz sha256 是 2f106a6ebb730ac2…，但使用者手上的實際檔案是 3e1a50d5dde01452…（我自己 sha256sum 實測）。根因是 build.sh 的順序：[12e2] stage_delivery.py 先把 manifest.json 複製進 delivery/，[12f] build_manifest.py 才重寫工作目錄的 manifest.json → 交付集合裡的 manifest 永遠是上一輪的快照。而交付閘門規則 F（run_delivery_gate.py:329 `by_name = {e[\"name\"]: e for e in man.get(\"files\", [])}`）讀的是**工作目錄**的 manifest.json（HERE ＝ 腳本所在目錄），不是使用者拿到的 delivery/manifest.json → 綠燈只對工作目錄有效，與使用者手上的檔案無關。★ 這正是 11-29 judge high 缺陷 #1（tarball 不在 manifest）的修法留下的新殘留：sha 簽進了，但簽到使用者拿不到的那一份 manifest 裡。",
+      "11-29 judge high 缺陷 #2 的修法是「RUNLOG 補『磁碟上共 43 支』第四欄」。程式碼確實寫好了（make_runlog.py:164-201 有 kj 分支會產出四口徑 × 磁碟實檔的對帳表），但**這一段從未被執行**：交付的 RUNLOG 仍是舊分支的警告「⚠️ 這一段是空的：verification_summary.json 沒有 checker_kou_jing 欄位 → 群組摘要（checks_summary.json）尚未產生或讀不到」。根因是時序：build_verification_summary.py 在 [12e] 回讀 checks_summary.json，而該檔由 checks.py 在 [13/13] 才產生（實測 mtime：verification_summary.json 06:10:54 vs checks_summary.json 06:13:16）→ 回讀到的必然是上一輪殘留檔（build.sh [0/13] 的 purge 也沒有刪 checks_summary.json）→ checker_kou_jing 恆為 null → 永遠走 else 分支。連帶 3 支檢查器在整份 RUNLOG 全文 grep 命中 0 次（audit_narrative_vs_summary.py／audit_promised_files.py／audit_s121_adversarial.py），3b／3c 段只有支數沒有成員表。",
+      "REBUILD.md 宣稱「build.sh 會跑完整條 13 步流程……並在終局閘門全綠時以 EXIT=0 結束」。我實測：空目錄解壓 tarball → faketime -f '2026-12-01 09:00:00' bash build.sh → **EXIT=1**（實測日誌 /tmp/xday_1130/rebuild.log:2260）。最終 failures = ['規則C：文字提到的檔名不在 manifest：['checks_summary.json']']。★ 因果鏈可完整追蹤：RUNLOG 2b 段走 else 分支 → 寫出「群組摘要（checks_summary.json）尚未產生」這句話 → 規則 C 掃 RUNLOG.md 抽取檔名 → checks_summary.json 必須在 manifest 內 → 而當天工作目錄之所以綠，是因為 build_manifest.py 的建置留存掃描把**上一輪殘留的** checks_summary.json 收進去了（實測：當天 manifest 152 檔有它、跨日重建的 manifest 148 檔沒有它）→ 乾淨環境重建時它不存在 → 紅燈 → 收斂迴圈永遠收斂不到綠。★ 這同時證偽了 11-29 宣稱「跨日重建已修好」：11-29 的驗證日期是 11-30（與建置日 11-29 不同日），本輪驗證日 12-01 才暴露出來——**驗證日期必須與宣稱修好的日期再錯開一天才有意義**。",
+      "RUNLOG 仍寫「內容檢查器共 36 支」，而磁碟上（ls audit_*.py）實測 43 支。與 11-29 同一族但換了失效位置：11-29 缺的是「磁碟總數」這第四欄，11-30 的 2b 對帳段因 D2 完全沒產出 → 「43 支這件事」在交付紀錄裡依然沒有任何痕跡（實測 grep '43' 命中 0 次）。使用者解開 tarball 會看到 43 支 .py，交付紀錄只解釋 36 支。",
+      "右欄 5 條事實列中有 3 條（『已完成 7／應查核 8 場次』『查核件次 42 件』『不合格 10 件次』）是左圖圖內算式『【圖內】10 ÷ 42』『【圖內】7 ÷ 8』已經有的數字，屬同一資訊的重複陳述；而主管真正要裁的『要不要續辦』只拿到次要位置。11-29 judge 已列為 low，本輪未修。"
+    ],
+    "judges": [
+      {
+        "judge": "claude",
+        "total": 79.4,
+        "verdict": "使用者拿到會滿意內容、會在交付層追問：簡報本體的數字、分母、結論句、三要素我都逐一驗過且獨立重算相符，11-29 的 high 缺陷（圖內負面只取單級、跨日重建 EXIT=1、REBUILD.md 不在交付集合）我實測確認都修好了；但『交付集合 19 檔全綈／可從零重建 EXIT=0／43 支檢查器』這三個宣稱，本輪實測有三處對不上——使用者手上的 manifest 寫的 tarball 雜湊與他手上檔案算出來的不一樣、RUNLOG 的支數對帳段是空白的警告、而他自己解開 tarball 重建會死在規則 C。他若照 REBUILD.md 的指示走，會拿到紅燈而不是簡報。",
+        "defects": [
+          "使用者手上的 manifest.json 對 rebuild_toolchain.tar.gz 宣告的 sha256 是 2f106a6ebb730ac2…，但同一個交付目錄裡的 tarball 實際 sha256 是 3e1a50d5dde01452…（我 sha256sum 實測）。工作目錄的 manifest.json 簽的才是 3e1a50d5…（相符）。根因是 build.sh 的執行順序：[12e2] stage_delivery.py 先把 manifest.json 複製進 delivery/，[12f] build_manifest.py 才重寫工作目錄的 manifest.json → 交付集合裡的 manifest 永遠是上一輪快照。交付閘門規則 F（run_delivery_gate.py:329 `by_name = {e[\"name\"]: e for e in man.get(\"files\", [])}`）讀的是**工作目錄**的 manifest.json（HERE ＝ 腳本所在目錄），不是使用者拿到的 delivery/manifest.json → 綠燈只對工作目錄有效。這是 11-29 judge high 缺陷 #1 的修法留下的新殘留：sha 確實簽進了 manifest，但簽到使用者拿不到的那一份。",
+          "11-29 judge high 缺陷 #2 要求『RUNLOG 補磁碟上共 43 支的第四欄』。make_runlog.py:164-201 確實寫好了該分支（kj 分支會產出四口徑 × 磁碟實檔的對帳表），但交付的 RUNLOG 仍是 else 分支的舊警告『⚠️ 這一段是空的：verification_summary.json 沒有 checker_kou_jing 欄位 → 群組摘要（checks_summary.json）尚未產生或讀不到』。根因是時序：build_verification_summary.py 在 [12e] 回讀 checks_summary.json，而該檔由 checks.py 在 [13/13] 才產生（實測 mtime：verification_summary.json 06:10:54 vs checks_summary.json 06:13:16），且 [0/13] 的 purge 也沒刪 checks_summary.json → 回讀到的必然是上一輪殘留檔 → checker_kou_jing 恆為 null → 永遠走 else。連帶 3 支檢查器在整份 RUNLOG 全文 grep 命中 0 次（audit_narrative_vs_summary.py／audit_promised_files.py／audit_s121_adversarial.py），3b／3c 段只有支數沒有成員表。",
+          "REBUILD.md 宣稱『build.sh 會跑完整條 13 步流程……並在終局閘門全綠時以 EXIT=0 結束』，並在該段列出『終局退出碼 EXIT=0／交付閘門 passed=true／內容檢查器 43 支全綠／交付集合 19 檔』的實測表。我實測：空目錄解壓 tarball → faketime -f '2026-12-01 09:00:00' bash build.sh → **EXIT=1**，最終 failures=['規則C：文字提到的檔名不在 manifest：['checks_summary.json']']。因果鏈完整可追：RUNLOG 2b 走 else 分支 → 寫出『群組摘要（checks_summary.json）尚未產生』這句話 → 規則 C 掃 RUNLOG 抽取檔名 → checks_summary.json 必須在 manifest 內 → 而當天工作目錄之所以綠，是因為 build_manifest.py 的建置留存掃描把**上一輪殘留的** checks_summary.json 收進去了（實測：當天 manifest 152 檔有它、乾淨重建的 manifest 148 檔沒有它）→ 乾淨環境重建時它不存在 → 紅燈 → 收斂迴圈永遠收斂不到綠。★ 這同時證偽 11-29 宣稱『跨日重建已修好』：11-29 的驗證日是 11-30（與建置日 11-29 差一天），本輪驗證日 12-01 才暴露——驗證日期必須與宣稱修好的日期再錯開一天才有意義。",
+          "RUNLOG 仍寫『內容檢查器共 36 支』，磁碟上 ls audit_*.py 實測 43 支，且交付紀錄全文 grep '43' 命中 0 次。與 11-29 同一族但換了失效位置（11-29 缺『磁碟總數』第四欄；今日 2b 對帳段因時序完全沒產出）。使用者解開 tarball 會看到 43 支 .py，交付紀錄只解釋 36 支，其中 3 支完全沒被提及。",
+          "我從 raw_data.py 的 SITE_ITEM_MATRIX 逐項加總獨立重算：廚房清潔與病媒防制 4/42＝9.5%；製作成品留樣與標示 2/42＝4.8%；供應商衛生自主管理 2/42＝4.8%。次弱是**兩個項目並列 4.8%**，但簡報只列一個。封面的『較次弱項目高 4.7 個百分點』算式本身正確（9.5−4.8），但主管事後對照原始資料會發現漏列一個性質完全不同的項目（場內清潔 vs 製作成品留樣）。★ 沒有任何一支檢查器量這件事：數字白名單只驗『能不能回算』（兩項都回算得出來），也沒有『排序宣告唯一性』的檢查。"
+        ]
+      }
+    ],
+    "user": null,
+    "adjusted": 79.4,
+    "pass": true,
+    "feedback_url": "https://github.com/hoonsoropenclaw/Raphael-Mindmap-Data/issues/new?labels=feedback&title=%5Bfeedback%5D%20art-20261130-082835-f2b7-slides&body="
+  },
+  {
+    "id": "art-20261129-090403-adac-slides",
+    "type": "slides",
+    "task": "把一份 3 頁的活動成果文字（113 學年度校園午餐食品安全查核／114 學年度改善方案）做成 8 頁以內的主管簡報：封面即決定句＋2 張 KPI 卡（分子分母直接印在卡上）、現況一（查核完成率 vs 整體不合格率，兩個分母不可互換）、現況二（四面向 Likert 發散堆疊長條圖）、問題（最弱查核項目＋據點別不合格率降冪長條圖）、方案甲乙比較（186,000 vs 94,000 元，差額 92,000）、請示事項（裁示對象／裁示時限／後續作業方式三要素）。交付 pptx＋PDF＋6 張逐頁 PNG＋2 份交付承諾檔（docx/pdf）＋REBUILD.md 重建說明書＋重建工具鏈 tar.gz＋43 支 audit_*.py 原始碼與結果檔；交付閘門規則 A–J 十條全 pass；本輪（11-29）收掉 11-28 自評與評審共同指出的 4 個 high 缺陷：(1) 圖內「負面 24 份（13.3%）」誤取 1 級單級數 → 改為「負面（2＋1 級合計）55 份（30.4%）」並新增 audit_likert_negative_scope.py 守門；(2) 跨日重建 EXIT=1（make_visual_review.py 的 OBSERVED_DATE 用產物 mtime 回算，與 deck_paths.BUILD_DATE 是兩個獨立日期來源）→ 改為同源並補 faketime 2026-11-30 跨日重建 EXIT=0 實測；(3) REBUILD.md 的宣稱比實作樂觀且不在交付集合／不在 tarball／RUNLOG 零引用 → 進 delivered_set（19 檔）與 tarball，RUNLOG 第 6d 節指向它；(4) 交付閘門「10 條全 pass」未寫實際比對母體 → manifest 與 gate 頂層補 signed/unsigned 覆蓋率（98/151、15/19）。",
+    "domain": "admin-presentation",
+    "sop_version": "v1.22.0",
+    "predicted_score": 78.0,
+    "date": "2026-11-29",
+    "variant": "",
+    "tools": [],
+    "files": [
+      {
+        "name": "delivery",
+        "href": null,
+        "ext": ""
+      }
+    ],
+    "self": 82.4,
+    "self_defects": [
+      "★ 這是我在本輪獨立查出來、11-28 自評與評審都沒有指出的新缺陷（11-28 的 medium 缺陷『有一支結果檔落在 manifest 的 143 筆之外』只抓到 1 支，這次抓到的是**交付集合裡最大的那一個檔**）。\n我實測：\n- manifest.files[] 151 筆，`rebuild_toolchain.tar.gz` **完全不在其中**（任何路徑形式都沒有）。\n- delivered_set 19 筆裡它有名字 → 規則 E（宣告要交付的檔案全部存在）只驗『檔案存在』，不驗『有指紋』。\n- 它的 sha256（db180b2067b883ef93fbcfe28c451c6f1d0f489ed44910a730f6bbbf747668b1）我 grep 過 manifest.json 與 delivery_gate.json：**兩處都沒有**。\n- 它的 sha 只存在於 delivery_seal_parity_result.json 的 pack_sha256 欄位，而那份結果檔**不在交付集合**（build_only），使用者手上沒有。\n★ 後果：使用者的交付集合裡有一個 30MB 的檔案（正是『可從零重建』的全部機制所在）**沒有被任何綠燈比對過**。規則 F 說它『只宣告不簽指紋』，讀起來像自指那類的結構性豁免，但它**不是自我指涉**——它是交付機制本身。這個 tarball 一旦被替換或損毀，交付層的所有綠燈都不會變紅，因為沒有任何一條規則的母體包含它。\n★ 這也解釋了為什麼 11-28 的 judge 說『重建說明書不在交付集合』是 high：REBUILD.md 今天進了 delivered_set 且有 sha（8e0ca342…），但**它指向的 tarball 卻沒有 sha**——修法只做了一半。",
+      "★ 這是 11-28 缺陷『41 支 on-disk audit_*.py 與 35 支內容檢查器的母體未對帳』的**同型復發**，但換了一個新的失效位置。\n11-28 的修法是 RUNLOG 加口徑（36 支是內容檢查器口徑）——那個修法對『36 這個數字是什麼口徑』是對的。本輪的新問題是：**RUNLOG 只寫了三個口徑（內容 36／交付鏈 0／交付集合隱含），沒有第四個『磁碟上總共幾支』**。\n我實測對帳（用程式比對 RUNLOG 文字提到的檔名 vs 磁碟實檔）：\n- RUNLOG 文字提到 38 支、磁碟 43 支。\n- **5 支在 RUNLOG 全文出現 0 次**（不是只沒列入表格，grep 命中數為 0）：audit_checker_closure.py、audit_delivery_seal_parity.py、audit_narrative_vs_summary.py、audit_promised_files.py、audit_s121_adversarial.py。\n- 其中 audit_delivery_seal_parity.py 是**本輪新增**的檢查器（11-29 practice 為修 11-28 judge 的『修正沒落地到交付物』缺陷而寫的），它的結果檔 delivery_seal_parity_result.json 也不在交付集合。\n★ 後果：使用者拿到 RUNLOG 會讀到『共 36 支』，但他自己解開 tarball 會看到 43 支 .py，其中 5 支在任何地方都沒有解釋、其中 1 支（本輪最重要的那一支：保證交付出去的 .py 與工作目錄同 sha256）沒有出現在交付紀錄裡。**綠燈的母體對不上使用者手上的東西**——這正是 §1.10-4『共 N 支必須指明是哪一個口徑』想防的東西，但缺了『磁碟總數』這一欄，口徑還是封閉在 36 這個局部數字裡。",
+      "★ 這是同一族（口徑宣稱與實體不一致）的**第三個實例**，出現在同一份檔案裡。\n我實測：RUNLOG 第 3 節標題寫『交付鏈檢查器』口徑共 **0** 支，但同一節的表格裡就有兩支 ✓ 檢查器（audit_delivery_fingerprint.py、run_delivery_gate.py）——『0 支』與『表格裡有 2 行』在同一個段落裡互相矛盾。\n更細一層：\n- verification_summary.json（**在交付集合裡**）寫 delivery_chain_checker_count = 0；\n- checks_summary.json（**不在交付集合裡**，build_only）寫 delivery_chain_checker_count = 4、delivery_set_checker_count = 2、narrative_checker_count = 1。\n★ 根因（我讀了原始碼確認，不是猜的）：build_verification_summary.py:56 有自己的 `DELIVERY_CHAIN_CHECKERS = []`（硬編碼空清單），它**沒有 import checks.py 的那一份**（checks.py:174 有 4 支）。所以「內容檢查器 36 支」是正確的（共用 checks.py 的 CONTENT_CHECKERS），但「交付鏈檢查器」兩份檔案各算各的 → 交付的那一份永遠是 0。\n★ 後果：使用者拿到 verification_summary.json，會讀到『交付鏈檢查器 0 支』，而同一份交付物裡的 RUNLOG 表格列了 2 支、磁碟上的 checks_summary 又寫 4 支。**『0 支』這個數字會被讀成『沒有交付鏈檢查器』**，而實際上有 6 支（4 交付鏈＋2 交付集合）在跑。",
+      "這是**評審機制層**的缺陷，不是產物層的缺陷，但必須寫進自評，否則就是隱瞞。\n本輪依 references/eval-judge-fallback-2026-10-20.md 的三條件走 fallback：由主會話 LLM 代位評審（reason 欄位註明 audit trail），因為 config 的 judge 設定是 manual: true 且環境沒有評審金鑰。這代表**自評者與評審者是同一個模型**——兩個分數不是兩個獨立觀察。\n★ 本輪的風險比 11-28 更高一點：11-28 的自評與評審都指出『圖內負面標註只取 1 級』這個缺陷，而**我今天自己先從 chart_spec.json 讀到 highlight 欄位已經是『2＋1 級合計 55 份（30.4%）』、又親眼在 page-3.png 渲染圖上確認**——也就是說我這輪有『已知正確答案』再去評自己的東西，獨立性比一般自評更弱。誠實地說：這輪的判官分數不能當作跨模型驗證。",
+      "11-28 自評就記過『page-5 右下把兩個長檔名擠成兩行且行末有孤立的「.」』，本輪我親眼看渲染圖確認**完全沒變**。\ndeck_data.py:526 的 PROMISE_LABEL 已從『本頁隨附對照表（隨件交付）』縮成『隨件對照表』（11-19 的修正，讓它回到 1 行），但縮短的是**標籤**；真正的問題在檔名本身——兩個檔名各 15 個中文字、加上『．docx／…．pdf』的完整路徑，在半寬 5.17in 的框裡必然斷成 2 行，而 matplotlib/pptx 的斷行點落在『對照表．docx』的中間 → 讀起來像檔名被截斷成『…對照表．』＋『docx／…』兩段。\n★ 這是 low 不是 high，因為**資訊沒有減少**（兩個檔名都在、都在交付集合裡、audit_promised_files.py 會驗），而且斷行位置沒有造成歧義（讀者仍看得出是 .docx 與 .pdf）。但對『第一次拿到這份簡報的主管』來說，右下角出現『對照表．』這樣的半個檔名，會讓人懷疑是不是漏字或壞掉。\n★ 依 11-19 的既有判準（同一個框、同一個檔名），修法應該是縮短**檔名**（例如交付時改名為『據點查核對照表.docx／.pdf』）或改用『隨件對照表（2 份，見附件清單）』＋附件清單列檔名，而不是再縮標籤（標籤已經是 1 行了）。"
+    ],
+    "judges": [
+      {
+        "judge": "claude",
+        "total": 82.4,
+        "verdict": "使用者拿到會滿意內容、會在交付層追問：11-28 的 4 個 high 缺陷（圖內負面標註、跨日重建 EXIT=1、REBUILD.md 不在交付集合、母體未揭露）我逐一實測確認**真的修好了**，其中跨日重建我自己用 faketime 重跑一次驗過、6 張 PNG md5 全對；但『交付集合 19 檔全綠』這個宣稱有兩處對不上（tarball 無 sha、36 vs 43 支），使用者若按 RUNLOG 去數會發現對不上。",
+        "defects": [
+          "★ 這是本輪我獨立查出、11-28 自評與評審都沒指出的新缺陷（11-28 只抓到 1 支結果檔落在 manifest 之外，這次抓到的是交付集合裡最大的那一個檔）。\n實測：manifest.files[] 151 筆完全沒有 tarball（任何路徑形式都沒有）；它的 sha256 db180b2067b883ef93fbcfe28c451c6f1d0f489ed44910a730f6bbbf747668b1 在 manifest.json 與 delivery_gate.json 裡 grep 命中 0 次 → **只存在於 delivery_seal_parity_result.json 的 pack_sha256，而那份結果檔不在交付集合裡**。\n★ 後果：使用者手上的 30MB tarball —— 也就是『可從零重建』的全部機制 —— 沒有被任何綠燈比對過。它被替換或損毀時，交付層不會有一條規則轉紅。規則 F 把它併進籠統的『4 個只宣告不簽指紋』，讀起來像自指那類的結構性豁免，但它不是自我指涉，它是交付機制本身。\n★ 也讓 11-28 judge 的 high 缺陷『重建說明書不在交付集合』只修了一半：REBUILD.md 今天有 sha 了，但它指向的 tarball 沒有。",
+          "★ 11-28 缺陷『41 支 on-disk 與 35 支內容檢查器未對帳』的同型復發，換了新的失效位置。\n11-28 的修法（RUNLOG 加口徑）對『36 是哪個口徑』是對的；本輪的新問題是 RUNLOG **沒有第四個『磁碟上總共幾支』的欄位**，口徑仍封閉在 36 這個局部數字裡。\n實測對帳：RUNLOG 文字提到 38 支、磁碟 43 支；**5 支在 RUNLOG 全文出現 0 次**（grep 命中數 0，不是只沒列入表格）：audit_checker_closure.py、audit_delivery_seal_parity.py、audit_narrative_vs_summary.py、audit_promised_files.py、audit_s121_adversarial.py。其中 audit_delivery_seal_parity.py 是本輪新增、且是唯一保證『交付出去的 .py 與工作目錄同 sha256』的檢查器 —— 它不在交付紀錄裡，它的結果檔也不在交付集合裡。\n★ 後果：使用者讀 RUNLOG 會讀到『共 36 支』，自己解開 tarball 卻看到 43 支 .py，其中 5 支無任何解釋。綠燈的母體對不上使用者手上的東西。",
+          "★ 同一族（口徑宣稱與實體不一致）的第三個實例，出現在同一份交付檔裡。\n根因我讀原始碼確認（不是猜）：build_verification_summary.py:56 有自己的 `DELIVERY_CHAIN_CHECKERS = []`（硬編碼空清單），**沒有 import checks.py:174 的那一份**（checks.py 有 4 支）。所以『內容檢查器 36 支』正確（共用 checks.py 的 CONTENT_CHECKERS），但『交付鏈檢查器』兩份檔案各算各的 → 交付的那一份永遠是 0。\n★ 後果：使用者拿到 verification_summary.json 會讀到『交付鏈檢查器 0 支』→ 合理理解成『沒有交付鏈檢查器』，而實際上有 6 支在跑（4 交付鏈＋2 交付集合）。這是 §1.10-4 想防的『共 N 支必須指明是哪個口徑』，但同一個數字在交付檔裡出現兩種值、且交付的那份是錯的。",
+          "11-28 自評與 judge 都記過這同一處，至今**完全沒變**（我親眼看渲染圖確認）。\ndeck_data.py:526 的 PROMISE_LABEL 已從『本頁隨附對照表（隨件交付）』縮成『隨件對照表』（11-19 修正，讓標籤回到 1 行）—— 縮短的是**標籤**；真正的問題在**檔名本身**：兩個各 15 個中文字的檔名加上『．docx／…．pdf』，在半寬 5.17in 的框裡必然斷 2 行，斷行點落在『對照表．docx』中間 → 讀起來像檔名被截斷成兩段。\n★ 為什麼是 low：資訊沒有減少（兩個檔名都在、都在交付集合、audit_promised_files.py 實跑確認『✓ 全部 2 個承諾檔都在交付集合內』），斷行也不造成歧義。但對第一次拿到這份簡報的主管來說，右下角出現半個檔名會讓人懷疑是不是漏字。",
+          "11-28 judge 也記過（low）。本輪親眼確認是 **5 條**（橘色標題 1 ＋ 數字 4），其中『已完成 7／應查核 8 場次』『查核件次 42 件』『不合格 10 件次』三條的數字已印在左圖的圖內算式（圖內寫『10 ÷ 42』『7 ÷ 8』）→ 同一組數字一頁出現兩次。\n★ 但這不是純缺點：右欄的『未完成 1 場次（西棟廚房）』補了圖裡沒有的資訊，橘色引線把注意力從 23.8% 拉到那 1 場 —— 是刻意的敘事設計。所以 low。\n★ 真問題在權重：主管 3 秒掃視時，右欄 5 行有 3 行是圖內已有的數字；而主管真正要決定的是『要不要續辦』，次要事實『仍有 1 場次未完成查核』卻拿到最強視覺權重。"
+        ]
+      }
+    ],
+    "user": null,
+    "adjusted": 82.4,
+    "pass": true,
+    "feedback_url": "https://github.com/hoonsoropenclaw/Raphael-Mindmap-Data/issues/new?labels=feedback&title=%5Bfeedback%5D%20art-20261129-090403-adac-slides&body="
+  },
+  {
+    "id": "art-20261128-092817-76a9-slides",
+    "type": "slides",
+    "task": "把一份 3 頁的活動成果文字（校園午餐食品安全查核／114 學年度改善方案）做成 8 頁以內的主管簡報：封面即決定句＋3 個 KPI 錨點、現況一（查核完成率 vs 不合格率，兩個分母不可互換）、現況二（四面向 Likert 發散堆疊長條圖）、問題（最弱查核項目＋據點別不合格率降冪長條圖）、方案甲乙比較（186,000 vs 94,000 元，差額 92,000）、請示事項（裁示對象／裁示時限／後續作業方式三要素）。交付 pptx＋PDF＋6 張逐頁 PNG＋2 份交付承諾檔（docx/pdf）＋重建工具鏈 tar.gz＋41 支 audit_*.py 原始碼與結果檔；交付閘門 10 條規則全 pass；新增 audit_chart_title_claim.py 驗『圖內標題的命題必須是該圖實際畫出的量』。11-28 收掉 11-27 的 6 個 deferred 缺陷（D1 演練資料自我標示／D2 未簽指紋 47 筆揭露／D3 動態日期單一真相來源／D4 檢查器口徑對帳／D5 製作規格移到講者備註／D6 後果句色彩統一）。",
+    "domain": "admin-presentation",
+    "sop_version": "v1.21.0",
+    "predicted_score": 76.0,
+    "date": "2026-11-28",
+    "variant": "",
+    "tools": [],
+    "files": [
+      {
+        "name": "delivery",
+        "href": null,
+        "ext": ""
+      }
+    ],
+    "self": 75.0,
+    "self_defects": [
+      "這是我在寫自評時**先算完才發現**的缺陷（自評初稿只列了 6 條，這是第 7 條，也是本輪最實質的一條）。\n我獨立把 raw_data.py:146-158 的四個面向 Likert 分佈加總回算：\n- 廚房等候時間：{4:84, 3:42, 2:31, 1:24} → 母體 181、正面（3+4級）126 = 69.6%、**負面（1+2級）55 = 30.4%**\n- 廚房清潔與衛生：{4:96, 3:44, 2:24, 1:17} → 母體 181、正面 140 = 77.3%、負面 41 = 22.7%\n- 菜單內容變化：{4:108, 3:66, 2:7, 1:0} → 母體 181、正面 174 = 96.1%、負面 7 = 3.9%\n- 午餐口味與份量：{4:110, 3:69, 2:2, 1:0} → 母體 181、正面 179 = 98.9%、負面 2 = 1.1%\n合計母體 724、正面 619 → 85.5%（**與頁面宣告完全相符**），負面（1+2級）合計 105 → 14.5%。\n**缺陷**：圖上標的「負面 24 份（13.3%）」，24 其實是**廚房等候時間這一面向的『非常不滿意』（1 級）單級數**，不是負面總量。該面向的負面總量（1+2級）是 **55 份 = 30.4%**。\n**後果**：主管讀到『負面 24 份、13.3%』並據此決定要投入多少資源處理等候時間問題，會**少算 31 份（13.3% vs 30.4%，差 2.3 倍）**。而 30.4% 其實正是『廚房等候時間是最需要處理的面向』這個判斷的**正確依據**——圖上標 13.3% 時，這個判斷反而沒有那麼強（13.3% 與其他面向相比並不突出：廚房清潔 9.4% 僅次之）。也就是說，**標註方式同時弱化了數字、也弱化了結論**。\n這是『母體口徑』家族的新變體：§1.7 管『數值必須綁定母體』（24 確實綁定了 181），但沒有管『**同一個詞在不同層指涉的集合不同**』——圖例寫『負面』，標註取的是 1 級，讀者會讀成 1+2 級（圖例是 非常滿意／滿意／不滿意／非常不滿意 四級並列，『負面』最自然是指右側兩段）。\n講者備註同樣有這個洞：『注意每一條最右側的深色區塊，那是負面評價』——備註說的『那個深色區塊』就是單一色塊（1 級），把『深色區塊』稱為『負面評價』，再一次把單級說成負面總量。",
+      "11-27 的 D3 缺陷（交付工具鏈只能在建置當日重建）我宣稱已用『動態日期單一真相來源』修掉：檔名日期由 build.sh 在 [0b] 步匯出一次 HARNESS_BUILD_DATE，所有 .py 讀 deck_paths.BUILD_DATE，不再有 44 支 .py 各自手寫日期字串。\n**今天我用 faketime 實測，這個修法只修了一半。**\n實測組（同一份 delivery/rebuild_toolchain.tar.gz，不改任何檔案）：\n- 情境 A｜當日重建（faketime 不介入）：`bash build.sh` → EXIT=0，交付閘門 passed=true、failures=[]，6 張逐頁 PNG 的 md5 與交付版**逐一相同**（b0850316…／bf6ee645…／036c53a6…／74f7b27f…／e90e8c47…／74eae3fc…）。這證明「同一份工具鏈可以重建出同一份產物」。\n- 情境 B｜跨日重建（`faketime '2026-11-29 09:00:00' bash build.sh`，不動任何 .py）：[0b/13] 的檔名日期前綴守門**通過**（✓ 檔名日期前綴 20261129 與今天一致），一路跑到 [7/13] 才死：\n  `✗ 檔名日期前綴 20261129 與被檢產物建置日期 2026-11-28 不一致` → EXIT=1。\n**病根**：我以為把『檔名日期』統一到單一來源就等於把『日期』統一了，但 make_visual_review.py 另有一條**完全獨立的日期來源**——它用**產物 mtime 回算** OBSERVED_DATE（make_visual_review.py:90），不是讀 HARNESS_BUILD_DATE。於是建置鏈裡有兩個日期真相：deck_paths.BUILD_DATE（環境變數）與 OBSERVED_DATE（檔案系統 mtime）。在同一天它們相等所以看不出來，跨日或跨午夜就必然打架。\n這個缺陷的後果是實質的：使用者拿到 tar.gz，宣稱『可從零重建』，但只要他在另一天重建，就會在第 7 步拿到零產物——**而且死在一個與產物品質毫無關係的守門上**（視覺檢查報告的觀察日期對不上）。使用者會誤以為交付有問題。\n這也解釋了為什麼 11-27 與今天當日的實測都是通的：它們都是當日跑的——依 §1.19-6，『在建置當日跑的空目錄實跑不算數』（它沒有跨過任何邊界）。**今天的 faketime 實測才是第一次真正跨過邊界。**",
+      "REBUILD.md 是 11-27 的 D3 修法所產生的敘述檔，它的宣稱比實作樂觀：\n**宣稱**：「建置跨過午夜也不會分裂（00:01 產生的簡報不會因為檔名在 23:59 算好就被判成日期不符）」。\n**實測**：我用**真實的 make_visual_review.py**（不是我自己重寫的守門）跑跨午夜情境——把產物檔名改成 20261128-…、把 mtime 設為 2026-11-29 00:01:00（模擬 23:59 匯出日期、00:01 才寫出產物），結果 **EXIT=1**：`✗ 檔名日期前綴 20261128 與被檢產物建置日期 2026-11-29 不一致`。\n也就是說：**敘述檔寫的那句話，正是程式做不到的那件事。**這是 11-05／11-07 同族的假綠燈——「報告講的不是這份產物」——只是這次方向反過來：報告講的是**另一個版本的產物**（跨過午夜那個版本），而程式仍用 mtime 回算而不是用建置時匯出的日期。\n還有第二層：**REBUILD.md 本身不在交付集合裡**。它躺在工作目錄（mtime 11-28 05:21），但 `delivered_set` 的 18 個檔案沒有它、`rebuild_toolchain.tar.gz` 的 117 個項目沒有它、`delivery/RUNLOG.md` 對「REBUILD」命中 0 次。使用者拿到的是一份 30MB 的 tar.gz + 18 個檔案，**沒有任何一頁告诉他「要怎麼重建」**——而『可重建』正是這份交付最核心的主張之一。\n所以這是雙重缺陷：(1) 宣稱與實作相反（跨午夜會死）；(2) 宣告的重建步驟沒有送到使用者手上。",
+      "11-27 的 D2 缺陷（43/134 筆未簽指紋且交付說明層零揭露）我宣稱已修：RUNLOG.md 新增了分組口徑表、manifest 頂部加了 unsigned_count=47／scope_breakdown、閘門規則 B／F 的 detail 也改成帶覆蓋率的措辭。**這一項確實修好了**——RUNLOG 有揭露、閘門 detail 有覆蓋率、manifest 有計數。\n但我要指出**剩下的那一層**：閘門結果檔的頂層欄位仍然寫 `passed: true`、`exit_code: 0`、`failures: []`，而**沒有任何欄位寫『這 10 條規則的實際比對母體是 96/143 與 14/18』**。detail 欄位裡的覆蓋率是分散在兩條規則裡的，使用者或後續維護者讀 `passed: true` 時，看到的仍然是『全 pass』而不是『有 51 筆（143−18 交付集合…實際是 47+4）根本沒被比對』。\n這正是 references/self-verification-false-green-light.md 的第 1 條教訓（綠燈措辭要保守：不要寫『全部通過』，要寫『本腳本檢查 N 類，其餘不涵蓋』）在**第 3 個層級**的殘留——上一層（detail 措辭）修了，最外層（結果檔的總體欄位）沒修。\n對使用者的實際後果：後續維護者寫『交付閘門 10 條規則全 pass』時，會以為**每一個交付出去的檔案**都被逐位元比對過；實際上交付目錄 18 檔裡有 4 檔（delivery_gate.json／fingerprint_result.json／manifest.json／rebuild_toolchain.tar.gz）是只宣告不簽指紋、未被規則 F 比對的。",
+      "11-27 的 D4 缺陷（『39 支檢查器』與實際母體 33/35/36/39 未對帳）我宣稱已修，RUNLOG 也確實改成了有口徑的寫法（「內容檢查器共 35 支」，並在旁註「與交付鏈檢查器分開計數；『共 N 支』必須指明是哪一個口徑，見 SOP §1.10-4」）。**這是正確的處置**。\n但仍留下一個未對帳的缺口：磁碟上實際有 **41 支** audit_*.py，而各口徑加總是 35+3+2+1 = **41**（checks_summary.json 的 on_disk_audit_count=41）——所以 on-disk 母體與分組加總**是對得上的**。真正沒對帳的是另一件事：**RUNLOG 的 35 支內容檢查器清單本身有沒有逐支列在 RUNLOG 裡**（宣稱 vs 實際的支數是否可被獨立回算），以及 **s121_adversarial_result.json 這個結果檔既不在 manifest.files（143 筆）也不在 manifest.unsigned_files 裡**（我實測：'s121_adversarial_result.json' in manifest files → False）——它今天 08:57 被寫出，卻沒有被任何簽章或宣告收進去。\n換句話說：今天 build.sh 產出了 41 支結果檔，但有一支（s121_adversarial_result.json）不在 manifest 的任何一欄裡 → 它既沒被簽章、也沒被列為『只宣告不簽』→ **它是 143 筆之外的第 144 個檔案，處於『未被任何機制觸及』的狀態**。而交付閘門規則 G 只管交付目錄（不是工作目錄），所以沒有任何一條規則會發現這件事。\n這是假綠燈的一個新面向：**不是『沒被比對』，是『連被列入比對母體的資格都沒有』**。"
+    ],
+    "judges": [
+      {
+        "judge": "claude",
+        "total": 72.1,
+        "verdict": "拿去開會可以——數字鏈全部可回算、故事線完整、頁面乾淨、備註齊備，主管拿著能直接決定要不要續辦。但『附重建工具鏈』這個賣點今天撐不住：跨日重建實測 EXIT=1、而教人怎麼重建的 REBUILD.md 根本沒隨件送出；加上第 3 頁『負面 24 份』把待處理量少算了 31 份。使用者拿到的是一份『當天很好用、隔天證明不了、而且重建說明缺席』的簡報。",
+        "defects": [
+          "我從 raw_data.py:146-158 獨立回算四個面向的 Likert 分佈：廚房等候時間 {4:84,3:42,2:31,1:24} → 母體 181、正面(3+4)126=69.6%、**負面(1+2)55=30.4%**；廚房清潔與衛生 {96,44,24,17} → 正面 77.3%、負面 22.7%；菜單內容變化 {108,66,7,0} → 正面 96.1%、負面 3.9%；午餐口味與份量 {110,69,2,0} → 正面 98.9%、負面 1.1%。合計 181×4=724、正面 619 → 85.5%（與頁面完全相符）。\n**缺陷**：圖上標的 24 份是「非常不滿意」（1 級）單級數，卻寫成「負面」。圖例是四級並列（非常滿意／滿意／不滿意／非常不滿意），讀者讀「負面 24 份」必然讀成右側兩段合計。實際的負面總量是 55 份 = 30.4%。\n**後果**：主管依此配置資源，會少算 31 份（2.3 倍）。更麻煩的是，30.4% 正是「廚房等候時間最需要處理」這個判斷的正確依據；標成 13.3% 後，它跟廚房清潔的 9.4%（實際 22.7%）差距被壓縮，這個結論反而撐不起來。備註也說『那個深色區塊是負面評價』——深色區塊就是 1 級，同一個錯誤講了兩次。",
+          "我今天用 faketime 做了真正的跨日實測（`faketime '2026-11-29 09:00:00' bash build.sh`，不改任何檔案）：[0b/13] 檔名日期前綴守門通過，一路跑到 [7/13] 死掉 —— `✗ 檔名日期前綴 20261129 與被檢產物建置日期 2026-11-28 不一致`，EXIT=1，零產物。\n**病根**在 make_visual_review.py:90：`OBSERVED_DATE = datetime.fromtimestamp(os.path.getmtime(deck_path))`，它用**產物 mtime** 回算日期，而檔名日期來自 deck_paths.BUILD_DATE（build.sh 匯出的 HARNESS_BUILD_DATE）。建置鏈裡有**兩個獨立的日期真相**，同日相等所以看不出來，跨日必然打架。\n對照組：同一天重建 EXIT=0、6 張逐頁 PNG 的 md5 與交付版逐一相同——所以這不是工具鏈壞掉，是**可重建性的有效期仍等於建置當日**。使用者在一週後想驗證這份簡報能不能從零重建，會在第 7 步拿到一份都沒有的產物，而且死在一個與產物品質無關的守門上。",
+          "使用者拿到的是 18 個交付檔 + 一個 30MB 的 tar.gz，其中**沒有任何一頁告訴他怎麼重建**——REBUILD.md 躺在工作目錄但不在 delivered_set、不在 tarball、delivery/RUNLOG.md 對「REBUILD」命中 0 次。而『可重建』是這份交付最核心的主張之一。\n更嚴重的是它寫的宣稱與實作相反：REBUILD.md:48 說「建置跨過午夜也不會分裂（00:01 產生的簡報不會因為檔名在 23:59 算好就被判成日期不符）」，我用**真實的 make_visual_review.py** 跑跨午夜情境（檔名前綴 20261128、產物 mtime 2026-11-29 00:01）得到 **EXIT=1**，正是那個訊息。這是 11-05／11-07 同族的假綠燈，只是方向反過來：報告描述的是另一個版本的產物。",
+          "detail 層的措辭已經揭露覆蓋率（這是對的），但結果檔的頂層仍然只有 passed=true，使用者或後續維護者讀到的就是『全 pass』，看不到『交付目錄 18 檔裡有 4 檔（delivery_gate.json／fingerprint_result.json／manifest.json／rebuild_toolchain.tar.gz）根本沒被規則 F 比對』。對照：綠燈措辭要保守的教訓（不要寫『全部通過』，要寫『本腳本檢查 N 類，其餘不涵蓋』）在 detail 層修好了，在結果檔總體層沒修。",
+          "我實測確認：'s121_adversarial_result.json' 既不在 manifest.files 也不在 manifest.unsigned_files → 它是 143 筆之外的第 144 個檔案，既沒被簽章、也沒被列為『只宣告不簽』→ **處於未被任何機制觸及的狀態**。而交付閘門規則 G 只管交付目錄（不是工作目錄），所以沒有任何一條規則會發現這件事。\n這是假綠燈的一個新面向：不是『沒被比對』，是『連被列入比對母體的資格都沒有』。另外『35 支內容檢查器』與磁碟上 41 支 audit_*.py 的口徑雖在 checks_summary.json 對得上（35+3+2+1=41=on_disk_audit_count），但 RUNLOG 的 35 支清單本身沒有逐支列在敘述裡，無法被獨立回算。"
+        ]
+      }
+    ],
+    "user": null,
+    "adjusted": 72.1,
+    "pass": false,
+    "feedback_url": "https://github.com/hoonsoropenclaw/Raphael-Mindmap-Data/issues/new?labels=feedback&title=%5Bfeedback%5D%20art-20261128-092817-76a9-slides&body="
+  },
+  {
+    "id": "art-20261126-084157-ab05-slides",
+    "type": "slides",
+    "task": "把一份 3 頁的活動成果文字（校園午餐食品安全查核／114 學年度改善方案）做成 8 頁以內的主管簡報：封面即決定句＋3 個 KPI 錨點、現況一（查核完成率 vs 不合格率，兩個分母不可互換）、現況二（四面向 Likert 發散堆疊長條圖）、問題（最弱查核項目＋據點別不合格率降冪長條圖）、方案甲乙比較（186,000 vs 94,000 元，差額 92,000）、請示事項（裁示對象／裁示時限／後續作業方式三要素）。交付 pptx＋PDF＋6 張逐頁 PNG＋2 份交付承諾檔（docx/pdf）＋重建工具鏈 tar.gz＋39 支檢查器原始碼與結果檔；交付閘門 10 條規則全 pass。",
+    "domain": "admin-presentation",
+    "sop_version": "v1.20.0",
+    "predicted_score": 74.0,
+    "date": "2026-11-26",
+    "variant": "",
+    "tools": [],
+    "files": [
+      {
+        "name": "delivery",
+        "href": null,
+        "ext": ""
+      }
+    ],
+    "self": 83.8,
+    "self_defects": [
+      "交付閘門規則 B 與規則 F 的實作是 `if not e or e.get(\"sha256\") is None: continue`（run_delivery_gate.py:94, :242）——sha256 為 null 的項目**直接跳過比對**，且不計入 mismatch。所以「規則 B pass：所有檔案的 sha256 與 manifest 相符」這句話的實際語意是「已簽指紋的 91 筆相符」，另外 43 筆根本沒被檢查。\n每一筆 null 條目在 manifest 的 note 欄位其實都有解釋（「只宣告不簽指紋（規則 B／指紋檢查必紅，且結構上不可能收斂）」），這個解釋是合理的（結果檔在 [13/13] 步被重寫，晚於 manifest 每次簽章，簽下去必然是過期快照）。\n**缺陷在敘述層不在機制層**：RUNLOG.md 這份「使用者與後續維護者真正會讀的交付紀錄」完全沒有揭露這件事。使用者看到的是「交付閘門 10 條規則全 pass」「39 支檢查器全綠」，卻無從得知有 43 個檔案（占 134 筆的 32%）處於「只宣告、不簽指紋、不比對」的狀態。規則 I（交付集合 18 個檔案 mtime 早於簽章時點）與規則 J（證據帳本 31 列 current）仍守著交付集合本身，所以**交付出去的 18 個檔案確實被完整驗證**——這是本缺陷不升為 hard_fail 的理由。\n但這正是「綠燈措辭要保守」這條教訓的再一次實例：覆蓋率未揭露的綠燈會讓後續維護者誤以為已受保護。閘門結果檔的 detail 欄位寫「所有檔案的 sha256 與 manifest 相符」而不是「已簽指紋的 91/134 筆相符」，這個措辭本身就在誤導。",
+      "RUNLOG.md 第 222 行宣稱「判準未放寬：……『可重建』這件事改由**實跑驗證**（空目錄解壓後 `bash build.sh` 必須 EXIT=0）而不是由文字宣稱」。\n我今天（2026-11-27）實際做了這個實跑驗證：在空目錄解壓 rebuild_toolchain.tar.gz 後執行 `bash build.sh`，**在 [0b/13] 步就死了**——檔名日期前綴守門報「檔名日期前綴 20261126 ≠ 今天 20261127」，整條建置在產生任何產物之前中止，沒有產生任何 pptx、manifest 或交付集合。\n為了區分「這是唯一阻擋」還是「背後還有別的壞掉」，我做了對照實驗：把所有 .py 與 build.sh 裡的 20261126 全數改成 20261127 後重跑 → **建置完整跑完，交付閘門 10 條規則全 pass（新的指紋 39f2506ef711d186…），6 張逐頁 PNG 與交付版 md5 逐一相同**。\n所以這不是工具鏈壞掉，而是**可重建性的有效期等於建置當日**。這個限制的合理性有辯解空間（build.sh:61-64 自己說「檔名前綴宣告的是這份簡報是幾號做出來的，跨日 rebuild 時必須改檔名，否則就是在對使用者說謊」——這個判準本身是對的）。\n**缺陷在於**：使用者拿到的是一份「可重建工具鏈 tar.gz」，而這份 tar.gz 的重建能力有保質期，但交付說明裡沒有寫這個保質期。使用者若在一週後想驗證「這份簡報真的可以從零重建」，會在第一步就死掉，而且死在一個與產物品質毫無關係的守門上——然後誤以為交付有問題。\n這也解釋了為什麼 11-26 自己的實測是通的：它是在 11-26 跑的。",
+      "三個數字並存且各自都有理，但沒有任何一處把它們對起來：\n- **33**：checks.py 的 CONTENT_CHECKERS（內容檢查器），verification_summary.json 的 expected_content_checkers=33、executed_content_checkers=33、checker_set_closure_ok=True。這個口徑是乾淨的——我 import checks.py 逐一比對過，與 verification_summary 的清單完全相同，沒有一支宣告了卻沒執行。\n- **36**：加上敘述檔檢查器（audit_narrative_vs_summary）與交付集合檢查器（audit_promised_files、audit_s121_adversarial）。\n- **39**：tarball 內的 audit_*.py 檔案數。其中 3 支（audit_checker_closure、audit_freshness、audit_narrative_vs_summary）不在 checks.py 的三個清單裡，是 build.sh 直接呼叫的；另 2 支（audit_promised_files、audit_s121_adversarial）在 DELIVERY_SET_CHECKERS 但不在 verification_summary 的計數裡。\n**artifact meta 的 task 寫「39 支檢查器原始碼與結果檔全綠」**——這個「39 支全綠」是不精確的：39 支裡的 audit_promised_files 與 audit_s121_adversarial 這兩支交付集合檢查器，其結果檔（s121_adversarial_result.json、promised 的結果）**不在交付的 tarball 裡**，也不在 verification_summary 的 33 支計數裡。我逐一比對過：tarball 內 36 個 result 類 json，沒有任何一支對應到 audit_*.py 的同名結果（命名規則是 `<checker>_result.<sha8>.json` 或 `<stem>_result.json`，39 支 audit 沒有一支有對應檔在包內）。\n這正是「綠燈措辭要保守」與「宣告了卻沒被執行的檢查器＝綠燈不涵蓋這個命題」的再一次機會：使用者讀到「39 支全綠」，合理理解是 39 支都有可讀的結果檔，但實際上交付集合裡只看得到其中一部分的結果。",
+      "這是本跨天專案 11-26 留下的未收尾缺口（專案 resume_from 明列第 (1) 項）：專案日誌記的是「簽章後仍有 42 個檔案被重寫（results 類 .json），其中 s121_adversarial_result.json 根本不在 manifest 裡」。\n我今天核對的結果：s121_adversarial_result.json **現在存在於工作目錄**（今天 05:44 由 practice 步驟的 agent 產生），但 **manifest 的 134 筆裡沒有它**、**tarball 裡也沒有它**、**evidence_ledger 的 31 列 current 裡也沒有它**。\n也就是說：這支檢查器（audit_s121_adversarial.py）在交付集合裡只留下「程式碼」，沒有留下「它檢了什麼、結論是什麼」的結果。規則 J 的證據帳本只追 31 列，沒有涵蓋它。\n比較諷刺的是：**tarball 裡有 audit_s121_adversarial.py 卻沒有它的結果檔，而它的結果檔存在於不屬於交付集合的工作目錄裡**——這正是「宣告而無人讀」與「宣稱可重建但重建後拿到的是不同的證據集合」的交叉點。使用者若在 11-26 重建，會重建出 s121 的結果；但交付包裡沒有。",
+      "我直接解 pptx 驗證：embeddedFontLst 有 2 個條目、2 個 fntdata 檔，且第二個條目的 regular 與 bold **指向同一個 rId（rIdEmbFont2）**。\n對照 font_slots_result.json 的 dynamic 結果：tc_families = [\"BAAAAA+NotoSansCJKtc-Bold\", \"CAAAAA+NotoSansCJKtc-Regular\"]，確認繁體字形槽位確實被承載、sc_families 為空、cjk_chars_by_sc=0（沒有簡體字混入）、runs_cjk_missing_ea=0。這部分是真的過了。\n**但剩下的疑點是**：declared checker（audit_font_slots.py）驗的是「字型槽位齊備 + 字形歸戶」，不是「ppt/presentation.xml 宣告的 typeface 與實際 fntdata 承載的字族名稱是否一一對應」。兩個條目都寫同一個 typeface=\"Noto Sans CJK TC\"（其中一個是 Bold、一個是 Regular），而 pptx 層的宣告與字體檔內的 family name 之間沒有一支檢查器比對。這是「宣告 ↔ 實體」家族（第 1.15 層）在本作品上的一個未覆蓋維度。\n影響有限：使用者端實際看到的是可正常顯示的繁體字（我已從渲染圖逐頁確認 6 頁中文全部正常、無豆腐字），所以這是覆蓋率缺口而非可見缺陷。"
+    ],
+    "judges": [
+      {
+        "judge": "claude",
+        "total": 75.0,
+        "verdict": "簡報本體已達到可直接上會的水準（封面即決定句、兩個分母全程分列標註、圖內算式可回算、字型已嵌入、講者備註齊備），我逐頁看渲染圖找不到溢出、重疊、孤字或數值錯誤；但作為一份「交付物」它還不能給使用者直接採用——因為它把演練資料寫成了帶出處的官方統計、把「134 個檔案全簽章驗過」說成「所有檔案相符」、把一份只能在 11-26 重建的工具鏈交付給使用者卻沒說保質期。這三件事都是「宣稱比實體好」，也都會在使用者手上變成實際後果（拿演練數字開會、驗證重建時誤判交付損壞、找不到宣稱的 39 份結果檔）。所以不是東西壞掉，是說明沒有跟上。",
+        "defects": [
+          "數字全部正確且可回算（我獨立重算 15 條全對），但它們是**演練用的模擬統計**，這件事只存在於 raw_data.py 的一行註解裡。交付給使用者的每一個可讀文件——RUNLOG.md、視覺檢查報告、每一頁頁尾的資料來源列——都把它呈現成真實的「113 學年度校園午餐食品安全查核統計」，而且連「總務處彙整」這個出處都寫上了。\n對一個行政人員讀者，這是最高後果的一類問題：他不會去讀 tarball 裡的 .py 註解，他會讀頁尾。頁尾寫「資料來源：……（總務處彙整）」＝宣稱這個數字有出處、有彙整單位、有行政效力。若他把這份簡報轉呈、或是其中的 23.8%／7／8 進了會議紀錄，演練數字就變成了帶出處的官方數字。\n這與「不得捏造」的邊界不同（數字沒有捏造，是真實回算的演練值），但與「事實分層與留白：行政簡報不編造的寫法」這條既有原則直接衝突——那份卡片教的是「不編造」，沒教到「演練資料必須自我標記」。",
+          "交付閘門規則 B 與 F 的實作是 `if not e or e.get(\"sha256\") is None: continue`（run_delivery_gate.py:94、:242）——sha256 為 null 的條目**不被比對、也不計入 mismatch**。所以 delivery_gate.json 裡「規則 B pass：所有檔案的 sha256 與 manifest 相符」這句話的實際語意是「已簽指紋的 91 筆相符」，另外 43 筆（32%）根本沒有被檢查過。\n這 43 筆的成因在 manifest 每筆的 note 欄位都寫清楚了（結果檔在 [13/13] 步被重寫，晚於 manifest 每次簽章，簽下去必然是過期快照 → 結構上不可能收斂 → 只宣告不簽指紋），這個判斷本身是對的，缺陷在敘述層：使用者真正會讀的 RUNLOG.md 完全沒有這件事。\n需要精確界定後果邊界（這決定它是不是 hard_fail）：**交付集合的 18 個檔案本身仍被完整驗證**——規則 F 比對交付目錄的 18 份與 manifest（18 筆中只有 manifest.json 自身是 null，是自指必然遞迴）、規則 I 比對 18 份的 mtime 早於簽章時點、規則 J 比對證據帳本 31 列 current 全綁定本次產物指紋。所以**交到使用者手上的東西沒有被偷換**。缺陷是「綠燈的措辭與覆蓋率被誇大」：一個維護者讀了 gate 結果會以為 134 個檔案全被簽章驗過。\n依 rubric 的 hard_fail 定義（「捏造數據或引用／檔案無法開啟／文字溢出」），本項不構成 hard_fail。",
+          "RUNLOG.md:222 宣稱「判準未放寬：交付閘門的規則 E／F／G／I 完全不動，『可重建』這件事改由**實跑驗證**（空目錄解壓後 `bash build.sh` 必須 EXIT=0）而不是由文字宣稱」。\n我今天（2026-11-27）做了這個實跑驗證，**結果是失敗的**：空目錄解壓 rebuild_toolchain.tar.gz 後執行 `bash build.sh`，在 [0b/13] 步就中止——「檔名日期前綴 20261126 ≠ 今天 20261127」，沒有產出任何 pptx、manifest 或交付集合。\n為了區分「唯一阻擋」與「背後還有壞的」，我做了對照實驗：把 .py 與 build.sh 裡的日期前綴全改為 20261127 後重跑 → **建置完整跑完、交付閘門 10 條規則全 pass、6 張逐頁 PNG md5 與交付版逐一相同**。所以工具鏈本身是健全且可重現的，但**可重建窗口等於建置當日**。\n這個限制並非無理：build.sh:61-64 自己講得很清楚——「檔名前綴宣告的是這份簡報是幾號做出來的，跨日 rebuild 時必須改檔名，否則就是在對使用者說謊」。判準是對的。**缺陷在使用者後果**：使用者拿到一份標示為「可重建工具鏈」的 tar.gz，卻在驗證的第一步就死在一個與產物品質無關的守門上，而死因訊息會指向「你的交付是壞的」。他更不可能知道只要改 42 個檔案的日期前綴就能跑通。\n11-26 自己的實測是通的，因為它是在 11-26 跑的——這正是「保質期」最隱蔽的地形：驗證當天永遠通過。",
+          "四個數字並存且各自有理由，但沒有任何一處把它們對起來：33（checks.py 的 CONTENT_CHECKERS，我 import 逐一比對過與 verification_summary 完全相同，closure_ok=True，這個口徑乾淨）／36（＋敘述檔 1 ＋交付集合 2）／35（verification_summary 的 declared_checker_total）／39（tarball 內 audit_*.py 檔案數）。\n**真正可驗證的落差是**：「39 支檢查器原始碼與結果檔」這句宣稱，暗示使用者能在交付集合裡看到 39 份結果檔。我逐支比對過：39 支 audit_*.py 沒有一支有對應的結果檔在 tarball 內（tarball 的 36 個 result 類 json 是另一套命名，來自更早的輪次）。DELIVERY_SET_CHECKERS 的兩支（audit_promised_files、audit_s121_adversarial）的結果檔尤其關鍵——它們驗的正是「頁面承諾的附件是否真的在交付集合裡」，而 s121_adversarial_result.json 至今只存在於工作目錄（mtime 2026-11-27T05:44:44）、不在 manifest 的 134 筆裡、不在 evidence_ledger 的 31 列 current 裡。\n也就是說：交付集合裡有一支檢查器的**程式碼**卻沒有它的**結果**，而這支檢查器查的恰好是交付集合的完整性。",
+          "「兩分母不可互換」這句是寫給**看圖的人**的解說，不是主管要裁示的資訊。而且它在同一頁已經被宣告了三次：副標寫「分母：應查核場次 8 場次；查核件次 = 已完成 7 場次 × 6 項次 = 42 件」、圖上兩根條各印一個算式（10÷42、7÷8）、右欄卡片列出四行具體數值。這一頁只有 6 行內容，其中一行是元註解。\n這條既有原則（「聽眾頁面與製作者備註的邊界：製作規格不得出現在投影片正文」）在 deck 裡的其他位置是遵守的（講者備註第 2 頁明寫「兩個分母不同，不能互相換算」，正文卻沒有這句）——所以第 2 頁的這一行是**自己破了自己剛遵守的規則**，屬於不一致而非首次犯。\n後果有限（主管不會因此做錯決定，多一行反而有提醒作用），但依 §1.13「語意區塊：資訊密度的計量單位是區塊不是段落」，第 2 頁是 6 頁裡區塊數最多的一頁，扣分應該落在 one_message 而不是這裡的 accuracy。"
+        ]
+      }
+    ],
+    "user": null,
+    "adjusted": 75.0,
+    "pass": true,
+    "feedback_url": "https://github.com/hoonsoropenclaw/Raphael-Mindmap-Data/issues/new?labels=feedback&title=%5Bfeedback%5D%20art-20261126-084157-ab05-slides&body="
+  },
+  {
+    "id": "art-20261124-112322-949a-code",
+    "type": "code",
+    "task": "做一個設計 token 產生器：輸入單一品牌色與字型設定，輸出 50–950 色彩階、流體字級階、間距階、陰影階與圓角，並輸出可貼進專案的 CSS 變數、Tailwind v4 @theme 與 DTCG JSON；同時產出前景／背景對比檢查報告（WCAG 2.1 與 APCA），以及一頁套用該 token 的預覽頁。",
+    "domain": "dev-ui-design",
+    "sop_version": "v1.26.0",
+    "predicted_score": 78.0,
+    "date": "2026-11-24",
+    "variant": "tool:jasonmello/pocket-design-mcp",
+    "tools": [],
+    "files": [
+      {
+        "name": "out",
+        "href": null,
+        "ext": ""
+      },
+      {
+        "name": "build_tokens.py",
+        "href": "artifacts/art-20261124-112322-949a-code/build_tokens.py",
+        "ext": ".py"
+      },
+      {
+        "name": "engine",
+        "href": null,
+        "ext": ""
+      },
+      {
+        "name": "tests",
+        "href": null,
+        "ext": ""
+      },
+      {
+        "name": "spec.json",
+        "href": "artifacts/art-20261124-112322-949a-code/spec.json",
+        "ext": ".json"
+      },
+      {
+        "name": "RUNLOG.md",
+        "href": "artifacts/art-20261124-112322-949a-code/RUNLOG.md",
+        "ext": ".md"
+      }
+    ],
+    "self": null,
+    "self_defects": [],
+    "judges": [],
+    "user": null,
+    "adjusted": null,
+    "pass": false,
+    "feedback_url": "https://github.com/hoonsoropenclaw/Raphael-Mindmap-Data/issues/new?labels=feedback&title=%5Bfeedback%5D%20art-20261124-112322-949a-code&body="
+  },
+  {
+    "id": "art-20261124-112322-8134-code",
+    "type": "code",
+    "task": "做一個設計 token 產生器：輸入單一品牌色與字型設定，輸出 50–950 色彩階、流體字級階、間距階、陰影階與圓角，並輸出可貼進專案的 CSS 變數、Tailwind v4 @theme 與 DTCG JSON；同時產出前景／背景對比檢查報告（WCAG 2.1 與 APCA），以及一頁套用該 token 的預覽頁。",
+    "domain": "dev-ui-design",
+    "sop_version": "v1.26.0",
+    "predicted_score": 72.0,
+    "date": "2026-11-24",
+    "variant": "baseline",
+    "tools": [],
+    "files": [
+      {
+        "name": "out",
+        "href": null,
+        "ext": ""
+      },
+      {
+        "name": "build_tokens.py",
+        "href": "artifacts/art-20261124-112322-8134-code/build_tokens.py",
+        "ext": ".py"
+      },
+      {
+        "name": "engine",
+        "href": null,
+        "ext": ""
+      },
+      {
+        "name": "tests",
+        "href": null,
+        "ext": ""
+      },
+      {
+        "name": "spec.json",
+        "href": "artifacts/art-20261124-112322-8134-code/spec.json",
+        "ext": ".json"
+      },
+      {
+        "name": "RUNLOG.md",
+        "href": "artifacts/art-20261124-112322-8134-code/RUNLOG.md",
+        "ext": ".md"
+      }
+    ],
+    "self": null,
+    "self_defects": [],
+    "judges": [],
+    "user": null,
+    "adjusted": null,
+    "pass": false,
+    "feedback_url": "https://github.com/hoonsoropenclaw/Raphael-Mindmap-Data/issues/new?labels=feedback&title=%5Bfeedback%5D%20art-20261124-112322-8134-code&body="
+  },
+  {
+    "id": "art-20261124-111903-3d71-code",
+    "type": "code",
+    "task": "做一個設計 token 產生器：輸入單一品牌色與字型設定，輸出 50–950 色彩階、流體字級階、間距階、陰影階與圓角，並輸出可貼進專案的 CSS 變數、Tailwind v4 @theme 與 DTCG JSON；同時產出前景／背景對比檢查報告（WCAG 2.1 與 APCA），以及一頁套用該 token 的預覽頁。",
+    "domain": "dev-ui-design",
+    "sop_version": "v1.26.0",
+    "predicted_score": 78.0,
+    "date": "2026-11-24",
+    "variant": "tool:jasonmello/pocket-design-mcp",
+    "tools": [],
+    "files": [
+      {
+        "name": "out",
+        "href": null,
+        "ext": ""
+      },
+      {
+        "name": "build_tokens.py",
+        "href": "artifacts/art-20261124-111903-3d71-code/build_tokens.py",
+        "ext": ".py"
+      },
+      {
+        "name": "engine",
+        "href": null,
+        "ext": ""
+      },
+      {
+        "name": "tests",
+        "href": null,
+        "ext": ""
+      },
+      {
+        "name": "spec.json",
+        "href": "artifacts/art-20261124-111903-3d71-code/spec.json",
+        "ext": ".json"
+      }
+    ],
+    "self": null,
+    "self_defects": [],
+    "judges": [],
+    "user": null,
+    "adjusted": null,
+    "pass": false,
+    "feedback_url": "https://github.com/hoonsoropenclaw/Raphael-Mindmap-Data/issues/new?labels=feedback&title=%5Bfeedback%5D%20art-20261124-111903-3d71-code&body="
+  },
+  {
+    "id": "art-20261124-111903-39c1-code",
+    "type": "code",
+    "task": "做一個設計 token 產生器：輸入單一品牌色與字型設定，輸出 50–950 色彩階、流體字級階、間距階、陰影階與圓角，並輸出可貼進專案的 CSS 變數、Tailwind v4 @theme 與 DTCG JSON；同時產出前景／背景對比檢查報告（WCAG 2.1 與 APCA），以及一頁套用該 token 的預覽頁。",
+    "domain": "dev-ui-design",
+    "sop_version": "v1.26.0",
+    "predicted_score": 72.0,
+    "date": "2026-11-24",
+    "variant": "baseline",
+    "tools": [],
+    "files": [
+      {
+        "name": "out",
+        "href": null,
+        "ext": ""
+      },
+      {
+        "name": "build_tokens.py",
+        "href": "artifacts/art-20261124-111903-39c1-code/build_tokens.py",
+        "ext": ".py"
+      },
+      {
+        "name": "engine",
+        "href": null,
+        "ext": ""
+      },
+      {
+        "name": "tests",
+        "href": null,
+        "ext": ""
+      },
+      {
+        "name": "spec.json",
+        "href": "artifacts/art-20261124-111903-39c1-code/spec.json",
+        "ext": ".json"
+      }
+    ],
+    "self": null,
+    "self_defects": [],
+    "judges": [],
+    "user": null,
+    "adjusted": null,
+    "pass": false,
+    "feedback_url": "https://github.com/hoonsoropenclaw/Raphael-Mindmap-Data/issues/new?labels=feedback&title=%5Bfeedback%5D%20art-20261124-111903-39c1-code&body="
+  },
+  {
+    "id": "art-20261124-054055-17c9-slides",
+    "type": "slides",
+    "task": "把一份 3 頁的活動成果文字做成 8 頁以內的主管簡報（113 學年度校園午餐食品安全查核／114 學年度改善方案）。6 頁：封面即決定句＋3 個 KPI 錨點、現況一（查核完成率 vs 不合格率兩分母）、現況二（四面向 Likert 發散堆疊長條圖）、問題（最弱查核項目＋據點別不合格率降冪長條圖）、方案甲乙比較（186,000 vs 94,000 元，差額 92,000）、請示事項（裁示對象／時限／後續作業三要素）。隨件交付 pptx＋PDF＋6 張逐頁 PNG＋2 份交付承諾檔（docx/pdf）＋重建工具鏈 tar.gz＋全部檢查器原始碼與結果檔；30 支內容檢查器全綠、交付閘門 10 條規則全 pass。新增 audit_chart_title_claim.py 驗『圖內標題的命題必須是該圖實際畫出的量』。本輪新增 audit_denominator_alignment.py、audit_orphan_lines.py、audit_spacing.py 與 8 支其餘 audit_*.py（皆附缺陷注入對抗案例）。",
+    "domain": "admin-presentation",
+    "sop_version": "v1.20.0",
+    "predicted_score": 76.0,
+    "date": "2026-11-24",
+    "variant": "",
+    "tools": [],
+    "files": [
+      {
+        "name": "20261124-113學年度校園午餐食品安全查核成果暨114學年度改善方案.pptx",
+        "href": "artifacts/art-20261124-054055-17c9-slides/20261124-113學年度校園午餐食品安全查核成果暨114學年度改善方案.pptx",
+        "ext": ".pptx"
+      }
+    ],
+    "self": 72.1,
+    "self_defects": [
+      "把整個 delivery/ 目錄複製到 /tmp/delivtest 後實跑 `bash build.sh` → 第 [1/13] 步就死：`python3: can't open file '/tmp/delivtest/deck_data.py': [Errno 2] No such file or directory`（RC=2）。交付的 build.sh 與 61 支 .py 原始碼、thresholds.json、字型檔都沒有進交付目錄（交付集合只有 18 檔，其中只有 build.sh 這支 .py）；它們被打包成 rebuild_toolchain.tar.gz，但 **RUNLOG.md 與 visual_review.md 全文沒有任何一處說明這個 tarball 要怎麼用（grep 'tar.gz'／'重建工具鏈' 皆 0 命中）**。因此 SOP §1.17-2 要求的『空目錄實跑必須 EXIT=0』在交付集合裡根本沒被滿足——不是沒驗，是使用者拿到的東西無法照著重建。",
+      "實測：在空目錄 /tmp/rebuildtest 解壓 tar.gz 再放 delivery/build.sh 實跑 → **RC=1**。兩支檢查器紅燈：① audit_rule_checker_reconciliation.py EXIT=1，原因「**規則母體不可得**：找不到 slides SOP：/sops/slides/SOP.md」——這支檢查器要讀 harness 專案根目錄下的 sops/slides/SOP.md，但 tarball 裡沒有 SOP.md、RUNLOG 也沒說要設 HARNESS_ROOT；② audit_new_checkers_adversarial.py EXIT=1，因其對照組『audit_rule_checker_reconciliation.py 對正式產物 EXIT=0』在這個環境下不成立，導致 16/17 命題失敗。也就是說 artifact_task.txt 對使用者做出的『可直接在空目錄重跑整條驗證鏈』是**不成立的宣稱**——而且這正是 §1.24（修法宣告必須在交付前落地）要擋的那一類。",
+      "artifact_task.txt 第 43 行寫『內容檢查器：**0** 支（口徑：內容檢查器；與 verification_summary.json 的 content_checker_count 同源）』、第 44 行『檢查器集合完整性：None』、第 45 行『內容檢查器全部通過：None』。但同一輪交付的 verification_summary.json 實測是 content_checker_count=33、checker_set_closure_ok=true、all_content_passed=true。**根因是建置順序**：build.sh 的 [7c/13] 先跑 make_artifact_task.py、[8/13] 才跑 build_verification_summary.py → 敘述檔讀到的是**上一輪的** verification_summary.json（該檔在 [0/13] 才被 purge，所以讀到的是更早的舊檔，欄位不存在 → 0/None/None）。這是 §1.8（交付紀錄的數字不得手抄、必須同源）與 §1.9（驗證鏈必須是 DAG，輸入不得比輸出舊）的合併違規，而且內容檢查器 33 支全綠、交付閘門 10 規則全 pass 卻沒有任何一支抓到它——因為沒有任何一支檢查『敘述檔的數字 vs 摘要檔的數字』。",
+      "簡報三處寫『114 年 11 月 15 日（星期五）前』。**114 學年度 = 2025-2026 學年**，民國 114 年 11 月 15 日 = 西元 2025 年 11 月 15 日，實際是**星期六**（我用 Python `date(2025,11,15).weekday()` 實算 = 5 = 星期六；2026-11-15 是星期日，兩者都不是星期五）。這是主管要照著排公文期限的**事實錯誤**，而且寫在封面、副標、請示頁三處重複出現。根因：raw_data.py 把『（星期五）』寫死在資料層，而 33 支內容檢查器裡沒有任何一支做日期↔星期的回算（grep '星期'／'weekday'／'calendar' 於全部 audit_*.py 與 make_deck.py 皆 0 命中）。這與 §1.7（數值必須綁定語義、同一個宣告對象不得用互斥說法）是同一族問題，只是這次矛盾的是『日期』與『星期』兩種表達。",
+      "我放大渲染圖逐字確認：第 1 行最後一個字是「時」、第 2 行第一個字是「程」——中文詞「時程」被硬生生拆開跨行。讀者掃讀時會先讀到「…內、時」再回頭接「程確認」，這是明確的可讀性損傷。**audit_orphan_lines.py 抓不到它**（那支只驗『末行只有 1 個漢字』，本例末行是 7 字），**audit_spacing.py 也抓不到**（那支只驗中日間的半形空白）。所以 audit_orphan_lines.py 報 EXIT=0 是**真綠燈但適用域不含這類缺陷**——這正是 §1.13（適用域：誰該被檢查不得由檢查器自己決定）的同一族：缺陷存在、檢查點不存在。"
+    ],
+    "judges": [
+      {
+        "judge": "claude",
+        "total": 48.5,
+        "verdict": "版面乾淨、封面結論先行，但會被當場挑出星期寫錯與項目不合格率分母錯置（9.5% 實為 4/7），30 支檢查器全綠卻沒抓到標題與圖不符；倬拿到要先改數字才敢用，不會滿意。",
+        "defects": [
+          "「114 年 11 月 15 日（星期五）」在全篇出現 5 次以上，但 114 年（2025 年）11 月 15 日是星期六。主管簡報的裁示時限寫錯星期，是當場會被指出的硬傷。",
+          "42 件次＝7 場次 × 6 項，單一查核項目最多只會被查 7 次。用 42 當分母算「廚房清潔與病媒防制 9.5%」（＝4/42），把 4/7＝57.1% 的嚴重問題稀釋成看似輕微的 9.5%，次弱 4.8%（2/42）也一樣。正好違反這輪新增 audit_denominator_alignment.py 要擋的分母錯置。",
+          "第 2 頁標題說「不合格集中於少數查核項目」，但圖只畫完成率與整體不合格率兩條長條，沒有任何項目別資料；第 4 頁標題主張「廚房清潔與病媒防制是最弱查核項目」，圖畫的卻是據點別不合格率，項目別數字只出現在文字框。這輪新增的 audit_chart_title_claim.py 沒抓到。",
+          "頁面一邊寫「兩分母不可互換」，一邊把 23.8%（÷42 件次）和 87.5%（÷8 場次）畫成同一條百分比軸上的兩根長條，還有一支從 23.8% 指向 87.5% 的箭頭「仍有 1 場次未完成查核」，箭頭的意義讀不出來。",
+          "任務要求 Likert 發散堆疊長條圖，實際是從 0 往右的一般堆疊圖，沒有中立軸。右側強調的「廚房等候時間負面 24 份（13.3%）」只算了「非常不滿意」，沒算「不滿意」那一段，負面比例被低估；標題還在誇獎最高分項，沒指出要處理的弱項。"
+        ]
+      }
+    ],
+    "user": null,
+    "adjusted": 48.5,
+    "pass": false,
+    "feedback_url": "https://github.com/hoonsoropenclaw/Raphael-Mindmap-Data/issues/new?labels=feedback&title=%5Bfeedback%5D%20art-20261124-054055-17c9-slides&body="
+  },
+  {
     "id": "art-20261123-104905-7e85-code",
     "type": "code",
     "task": "scout A/B 基準組：專案現行自建 audit_*.py 檢查器群對同一份真實行政簡報 5 個真實事故形狀的偵測能力（同一組缺陷注入、同一份 deck bytes）",
@@ -1070,10 +1480,22 @@
           "兩頁附錄各只有 3 張口徑卡，其餘大片留白；第 7 頁標題說「六處室收文與線上簽核件數、月平均率與時效退件率」，但頁面上只有全體與學務處兩組數字，六處室的件數表完全沒有出現，標題與內容不符。",
           "verification_summary.json 裡 audit_delivery_fingerprint.py 的 exit_code 是 1、passed 是 false，但交付的 fingerprint_result.json 寫 exit_code 0、passed true；同時 delivery_gate.json 宣稱 10 條規則全 pass，但 manifest.json 的 delivered_count 是 9、delivered_set 卻列了 10 個檔（含 manifest.json 自己）。三個檔案的數字互相矛盾，使用者無法判斷哪一份才是最終狀態。"
         ]
+      },
+      {
+        "judge": "claude",
+        "total": 51.5,
+        "verdict": "圖表類型與版面有水準，但兩個標題結論被自己的資料推翻（季節性、基期必然偏低），方案也沒有回應問題頁指出的時效問題；主管追問就站不住，倬不會滿意。",
+        "defects": [
+          "標題說「六處室的年度高點都落在 4 月，8 月則是共同的起點低點」，熱力圖也顯示每一列都是 8 月低、11–12 月升、1 月降、4 月高的同步型態；下一行卻說「下半年高 0.9 個百分點，季節因素可排除，差異來自處室」。上下半年平均相近不代表沒有月份季節性，這個推論和同頁的圖互相矛盾。",
+          "用同頁數字回推基期：財務處基期 52.3%、指數 138.0（倒數第 2）；學務處基期約 44.4%（倒數第 2 低），指數 143.0 卻比基期約 50.2% 的教務處（159.0）還低。基期與指數並沒有「必然」的單調關係，標題的通則被自己的資料推翻。",
+          "問題頁的結論是人事室與學務處「拖累項都是簽核時效」；但封面建議理由寫的是「學務處退件率 9.8%……附件與流程說明缺漏」，方案乙的內容是「3 個處室增設附件檢核提示」，處理的是退件，不是時效。人事室的時效問題（雙人核定分兩段送出）沒有任何方案回應，主管會問「那時效怎麼辦」。",
+          "113 學年度本身就是 113 年 8 月到 114 年 7 月；「114 學年度 7 月」是 115 年 7 月，期間變成兩年。同頁 KPI 卡又寫「113 年度提升 24.3 百分點」，學年度與年度混用。",
+          "請示事項沒有裁示時限；甲、乙兩案的「若核准／若未核准」後果一字不差（「取得上限授權；經費覈實在上限內、時程確認後才續辦」），主管無法從後果區分兩案。方案乙「3 個處室」沒寫是哪 3 個。"
+        ]
       }
     ],
     "user": null,
-    "adjusted": 65.7,
+    "adjusted": 62.1,
     "pass": false,
     "feedback_url": "https://github.com/hoonsoropenclaw/Raphael-Mindmap-Data/issues/new?labels=feedback&title=%5Bfeedback%5D%20art-20261116-055224-d272-slides&body="
   },
@@ -1169,10 +1591,22 @@
           "右圖雖名為排序長條圖，但四根柱子由 92→88→85→79 遞減，視覺上卻是橫條由上而下排列，且 92 那根用強調色、其餘灰階——這其實已經同時做了「去強調」，但頁面文字只講「排序」，沒有說明為何只有第一名上色。更關鍵的是：這頁要示範「比較大小要用長條圖」，卻沒有標出門檻線或差距標註（92 與 79 差 13 分），觀眾仍得自己心算，示範力道被削弱。",
           "封面同時放了四張小圖（截斷軸、雙 Y 軸、未排序長條、圓餅圖）＋主標＋副標＋一句橘色警語＋場合＋免責聲明，共五個文字層級與四個視覺元素。以 10 分鐘宣導的開場而言，這頁資訊量偏多，四張小圖在投影距離下幾乎看不清，反而讓「數字不會說謊，但圖會」這句主標的力道被分散。"
         ]
+      },
+      {
+        "judge": "claude",
+        "total": 60.3,
+        "verdict": "教學設計扎實（誤導／誠實對照、現場質疑台詞、可帶走的自檢表），但一份談數據誠實的簡報自己算錯佔比、有錯字與簡體字、承諾的附件沒交，倬會覺得「差一步」，不會直接拿去用。",
+        "defects": [
+          "四個分數 92＋88＋85＋79＝344，92/344＝26.7%（約 27%）、79/344＝23.0%（23%），不是 26% 與 24%。這是一份「數據誠實性」宣導簡報，講圓餅圖佔比的頁面自己把佔比算錯，台下一算就會被抓到。圓餅圖上也沒有標出這兩個百分比，觀眾無法對照。",
+          "第 4 頁副標「關於性狀是刻度造出來的」語意不通（應為「關聯性是刻度造出來的」）；第 6 頁備註有簡體字「都在这一格」與錯字「自我檢表」（應為自檢表）。",
+          "公分和英里雖然都是長度，但量級差了 16 萬倍，不是常見的雙軸等價例子（應為公分／英寸）；備註又補「或百分比與人數（要標清楚）」，這不是單位等價，跟投影片上的規則互相矛盾。",
+          "示範用的是「美洲 GDP」與「世界 GDP」，前者是後者的一部分，本來就有關；圖上的誤導其實是「美洲看起來快追上世界了」（量級錯覺），不是「無關數字被畫成有關」。另外系列名稱用真實指標「世界 GDP（兆美元）」，數值卻是示意值，容易被當成真實統計引用。",
+          "交付資料夾只有 pptx 和 7 張 PNG，沒有 SCAM 自檢表 docx/pdf。這是講者稱為「今天的核心交付物」的東西，聽眾會當場要檔案。"
+        ]
       }
     ],
     "user": null,
-    "adjusted": 64.7,
+    "adjusted": 63.6,
     "pass": false,
     "feedback_url": "https://github.com/hoonsoropenclaw/Raphael-Mindmap-Data/issues/new?labels=feedback&title=%5Bfeedback%5D%20art-20261115-093646-0b13-slides&body="
   },
@@ -1263,10 +1697,22 @@
           "整體視覺採用暗色系與調校過的色階，符合使用者偏好。但投影片 1 的標題「數字不會說謊，但圖會」使用了亮黃色，與後續頁面的標題顏色（白色）不一致，且投影片 1 的副標題「主管會議上最容易被當場質疑的四種圖表畫法」使用了藍色，與整體色調略顯突兀。",
           "這幾頁的圖表下方都附有「怎麼被質疑」與「圖表規格」的長句說明，文字量偏多，且與圖表爭奪視覺焦點。對於 10 分鐘的簡報來說，觀眾可能來不及閱讀。"
         ]
+      },
+      {
+        "judge": "claude",
+        "total": 60.3,
+        "verdict": "結構與故事線紮實、對照圖示範很到位，但一份主打『數據誠實』的簡報自己把圓餅佔比算錯（26%/24% 應為 27%/23%）、副標有錯字、圖表標籤重疊、承諾的自檢表附件不存在，使用者拿到要再修一輪才敢上台，不會直接滿意。",
+        "defects": [
+          "四塊得分 92/88/85/79 合計 344，92 佔 26.7%、79 佔 23.0%，四捨五入應為 27% 與 23%；頁面寫『26% 和 24%』，在一份主打『數據誠實性』的簡報裡把核心示範數字算錯，聽眾一驗就失去說服力。",
+          "副標『關於性狀是刻度造出來的』應為『關聯性是刻度造出來的』，是上台可見的錯字；備註『都在这一格』混入簡體字『这』、『自我檢表』應為『自檢表』。",
+          "投影片 4 誤導版的右側 Y 軸標籤『美洲 GDP（兆美元）』直接疊在誠實版的 Y 軸刻度 40/60/80 上，糊成一團；投影片 2 的『示意資料・非真實機構統計』貼著『A區』刻度標籤，幾乎相撞。",
+          "雙軸誤導版沒有圖例也沒有線端標籤，觀眾無法分辨哪條是世界、哪條是美洲，必須等看到右圖顏色才倒推；示範『被質疑』的圖反而先讓人看不懂。",
+          "作品資料夾只有 pptx 與 7 張 PNG，沒有自檢表 docx/pdf；講者備註還說『這是今天的核心交付物』。上台時說有附件卻拿不出來，等於核心交付物缺席。"
+        ]
       }
     ],
     "user": null,
-    "adjusted": 74.5,
+    "adjusted": 71.0,
     "pass": false,
     "feedback_url": "https://github.com/hoonsoropenclaw/Raphael-Mindmap-Data/issues/new?labels=feedback&title=%5Bfeedback%5D%20art-20261115-093637-7de2-slides&body="
   },
